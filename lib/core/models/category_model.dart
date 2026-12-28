@@ -1,102 +1,34 @@
+import 'package:flutter/painting.dart';
+
+/// A category with its picture and its colour in the charts.
 class CategoryModel {
-  final int? id;
   final String name;
-  final String icon;    // emoji
-  final String color;   // hex string
-  final double? budget; // monthly budget limit, can be null
+  final String icon; // emoji
+  final Color color;
 
-  CategoryModel({
-    this.id,
-    required this.name,
-    required this.icon,
-    required this.color,
-    this.budget,
-  });
+  const CategoryModel(this.name, this.icon, this.color);
 
-  Map<String, dynamic> toMap() => {
-        'id': id,
-        'name': name,
-        'icon': icon,
-        'color': color,
-        'budget': budget,
-      };
+  static const all = [
+    CategoryModel('Food', '🍔', Color(0xFFFF6B8A)),
+    CategoryModel('Transport', '🚗', Color(0xFF7C6FCD)),
+    CategoryModel('Entertainment', '🎮', Color(0xFFFFB74D)),
+    CategoryModel('Shopping', '🛍️', Color(0xFF60B4FF)),
+    CategoryModel('Health', '💊', Color(0xFFFF8C69)),
+    CategoryModel('Utilities', '💡', Color(0xFF00D4A0)),
+    CategoryModel('Education', '📚', Color(0xFFB06FCD)),
+    CategoryModel('Rent', '🏠', Color(0xFF4DB6AC)),
+    CategoryModel('Subscriptions', '📱', Color(0xFFFFE082)),
+    CategoryModel('Income', '💰', Color(0xFF00D4A0)),
+    CategoryModel(transfer, '🔄', Color(0xFF8888AA)),
+    _other,
+  ];
 
-  factory CategoryModel.fromMap(Map<String, dynamic> map) =>
-      CategoryModel(
-        id: map['id'],
-        name: map['name'],
-        icon: map['icon'],
-        color: map['color'],
-        budget: map['budget'] != null
-            ? (map['budget'] as num).toDouble()
-            : null,
-      );
+  /// Money moved between the user's own accounts, and paid credit card bills.
+  /// The totals leave it out: it is neither income nor spending.
+  static const transfer = 'Transfer';
 
-  // Default categories inserted on first launch
-  static List<CategoryModel> defaults() => [
-        CategoryModel(
-            name: 'Food', icon: '🍔', color: 'FF6B8A', budget: 5000),
-        CategoryModel(
-            name: 'Transport',
-            icon: '🚗',
-            color: '7C6FCD',
-            budget: 3000),
-        CategoryModel(
-            name: 'Entertainment',
-            icon: '🎮',
-            color: 'FFB74D',
-            budget: 2000),
-        CategoryModel(
-            name: 'Shopping',
-            icon: '🛍️',
-            color: '60B4FF',
-            budget: 5000),
-        CategoryModel(
-            name: 'Health', icon: '💊', color: 'FF8C69', budget: 2000),
-        CategoryModel(
-            name: 'Utilities',
-            icon: '💡',
-            color: '00D4A0',
-            budget: 3000),
-        CategoryModel(
-            name: 'Education',
-            icon: '📚',
-            color: 'B06FCD',
-            budget: 2000),
-        CategoryModel(
-            name: 'Rent', icon: '🏠', color: '4DB6AC', budget: 15000),
-        CategoryModel(
-            name: 'Subscriptions',
-            icon: '📱',
-            color: 'FF6B8A',
-            budget: 1000),
-        CategoryModel(
-            name: 'Income', icon: '💰', color: '00D4A0', budget: null),
-        CategoryModel(
-            name: 'Transfer',
-            icon: '🔄',
-            color: '8888AA',
-            budget: null),
-        CategoryModel(
-            name: 'Other', icon: '📦', color: '555570', budget: null),
-      ];
+  static const _other = CategoryModel('Other', '📦', Color(0xFF555570));
 
-  // Quick lookup of emoji for a category name
-  static String iconFor(String name) {
-    const map = {
-      'Food': '🍔',
-      'Transport': '🚗',
-      'Entertainment': '🎮',
-      'Shopping': '🛍️',
-      'Health': '💊',
-      'Utilities': '💡',
-      'Education': '📚',
-      'Rent': '🏠',
-      'Subscriptions': '📱',
-      'Income': '💰',
-      'Transfer': '🔄',
-      'Other': '📦',
-    };
-    return map[name] ?? '📦';
-  }
+  static CategoryModel byName(String name) =>
+      all.firstWhere((c) => c.name == name, orElse: () => _other);
 }

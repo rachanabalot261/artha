@@ -1,18 +1,28 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
-import '../core/database/database_helper.dart';
+import 'package:http/io_client.dart';
+import '../core/models/chat_settings.dart';
 
+/// Something the user can read and act on
+class AiException implements Exception {
+  final String message;
+  const AiException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// Sends a question to the language model on the user's own laptop (Ollama).
 class AiService {
-  static final AiService instance = AiService._();
-  AiService._();
+  const AiService({this.patience = const Duration(minutes: 2)});
 
-  // !! CHANGE THIS to your laptop's local WiFi IP !!
-  // Mac/Linux: run `ifconfig | grep "inet "` in terminal
-  // Windows:   run `ipconfig` → look for IPv4 Address
-  static const _base = 'http://10.88.46.234:11434';
-  static const _model = 'phi3:mini';
+  /// How long to wait for the next word. The first one takes longest, because
+  /// Ollama loads the model into memory before it answers.
+  final Duration patience;
 
-  // Instructions sent to the AI before every conversation
+  static const model = 'phi3:mini';
+
   static const _system = '''
 You are Artha, a private personal finance assistant for an Indian user.
 You ONLY know what the transaction data tells you. Never invent numbers.
@@ -24,56 +34,89 @@ Rules:
 - Be honest. If spending is high, say so clearly but kindly.
 ''';
 
-  Future<void> askStreaming(
-    String question,
-    void Function(String token) onToken, // called for each word
-    void Function() onDone,              // called when finished
-  ) async {
-    // Build context from database — this is what the AI "sees"
-    final context = await DatabaseHelper.instance.buildContext();
-    final prompt = '$context\n\nUser Question: $question';
+  /// The answer, piece by piece as the model writes it.
+  ///
+  /// [context] is only called once it is clear that something may be sent, so
+  /// without the user's consent the database isn't even read.
+  Stream<String> ask(
+    String question, {
+    required ChatSettings settings,
+    required Future<String> Function() context,
+  }) async* {
+    if (!settings.agreed) {
+      throw const AiException('You have not agreed to send anything yet.');
+    }
+    final server = settings.server;
+    if (server == null) {
+      throw const AiException('There is no address of a laptop in Settings.');
+    }
 
-    try {
-      final req = http.Request('POST', Uri.parse('$_base/api/generate'));
-      req.headers['Content-Type'] = 'application/json';
-      req.body = jsonEncode({
-        'model': _model,
+    final request = http.Request('POST', server.replace(path: '/api/generate'))
+      ..followRedirects = false // never to another computer
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'model': model,
         'system': _system,
-        'prompt': prompt,
-        'stream': true, // get tokens as they generate, not all at once
+        'prompt': '${await context()}\nUser Question: $question',
+        'stream': true, // words as they come, not all at once
         'options': {
-          'temperature': 0.3, // lower = more factual, less creative
-          'num_predict': 250  // max tokens to generate
+          'temperature': 0.3, // lower = closer to the data
+          'num_predict': 250, // at most this many tokens
         },
       });
 
-      final client = http.Client();
-      final res = await client.send(req)
-          .timeout(const Duration(seconds: 15));
-
-      // Process streaming response line by line
-      await for (final chunk
-          in res.stream.transform(utf8.decoder)) {
-        for (final line in chunk.split('\n')) {
-          if (line.trim().isEmpty) continue;
-          try {
-            final j = jsonDecode(line);
-            final token = j['response'] as String? ?? '';
-            if (token.isNotEmpty) onToken(token);
-            if (j['done'] == true) {
-              onDone();
-              client.close();
-              return;
-            }
-          } catch (_) {}
-        }
+    final client =
+        IOClient(HttpClient()..connectionTimeout = const Duration(seconds: 5));
+    var started = false;
+    try {
+      final response = await client.send(request).timeout(patience);
+      if (response.statusCode != 200) {
+        throw AiException(_explain(response.statusCode));
       }
-      onDone();
+      // One JSON object per line. The network cuts the text anywhere, so the
+      // lines have to be put together again before they are decoded.
+      final lines = response.stream
+          .timeout(patience)
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+      await for (final line in lines) {
+        if (line.trim().isEmpty) continue;
+        final json = jsonDecode(line) as Map<String, dynamic>;
+        if (json['error'] != null) {
+          throw AiException('Ollama reported an error: ${json['error']}');
+        }
+        final piece = json['response'] as String? ?? '';
+        if (piece.isNotEmpty) {
+          started = true;
+          yield piece;
+        }
+        if (json['done'] == true) return;
+      }
+      throw _brokeOff;
+    } on TimeoutException {
+      throw const AiException('The laptop is taking too long to answer.');
+    } on FormatException {
+      throw const AiException('That was no answer from Ollama. '
+          'Is the address in Settings right?');
+    } on IOException {
+      throw started ? _brokeOff : _unreachable(server);
+    } on http.ClientException {
+      throw started ? _brokeOff : _unreachable(server);
+    } finally {
       client.close();
-    } catch (e) {
-      onToken(
-          '⚠️ Could not reach Artha AI.\n\nMake sure:\n1. Ollama is running on your laptop\n2. Both devices are on same WiFi\n3. IP in ai_service.dart is correct');
-      onDone();
     }
   }
+
+  static const _brokeOff = AiException('The answer broke off.');
+
+  static AiException _unreachable(Uri server) =>
+      AiException('Could not reach ${server.authority}.\n\nPlease check:\n'
+          '1. Ollama runs on the laptop and accepts other devices\n'
+          '2. The phone and the laptop are in the same WiFi\n'
+          '3. The address in Settings is the one of the laptop');
+
+  static String _explain(int status) => status == 404
+      ? 'The model is not on the laptop yet. Run this there:\n'
+          'ollama pull $model'
+      : 'Ollama answered with error $status.';
 }

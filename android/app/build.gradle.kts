@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.artha"
+    namespace = "io.github.rachanabalot261.artha"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.artha"
+        applicationId = "io.github.rachanabalot261.artha"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

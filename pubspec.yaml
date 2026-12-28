@@ -1,5 +1,5 @@
 name: artha
-description: Privacy-first AI personal finance assistant
+description: Personal finance on an Android phone, from bank SMS, in an encrypted database.
 publish_to: none
 version: 1.0.0+1
 
@@ -10,49 +10,46 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # State management — shares data between screens automatically
+  # State management, shares data between screens
   flutter_riverpod: ^2.4.9
 
-  # Encrypted database — sqflite with AES-256 encryption built in
+  # Encrypted database: sqflite with SQLCipher (AES-256) built in
   sqflite_sqlcipher: ^3.4.0
   path: ^1.9.0
 
-  # Stores encryption key safely in Android hardware
+  # Stores the database password, encrypted with a key from the Android Keystore
   flutter_secure_storage: ^9.0.0
 
-  # Fingerprint / face unlock
+  # Fingerprint, face or the phone's PIN
   local_auth: ^3.0.1
   local_auth_android: ^2.0.8
 
-  # Reads SMS messages from your inbox
-
-  # Draws charts and graphs
+  # Draws the bar chart
   fl_chart: ^0.66.2
 
-  # Lets user pick a file from phone storage
-  file_picker: ^8.1.2
-  csv: ^6.0.0
-
-  # Makes HTTP requests to Ollama on your laptop
+  # Sends the question to Ollama on the laptop
   http: ^1.2.1
 
-  # Requests permissions (SMS, biometric) from the user
+  # Asks for the permission to read SMS
   permission_handler: ^11.2.0
 
-  # Simple key-value storage for small settings
+  # Remembers the consent for the chat and the address of the laptop
   shared_preferences: ^2.2.2
 
-  # Date formatting like "15 Apr 2025"
+  # Dates and amounts like "15 Apr 2026" and "1,23,456"
   intl: ^0.19.0
-
-  cupertino_icons: ^1.0.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
 
+  # The tests run on a computer, with SQLite instead of SQLCipher.
+  # Below 2.4: newer versions download a binary while building.
+  sqflite_common_ffi: '>=2.3.7 <2.4.0'
+
+  # To replace the fingerprint prompt in tests
+  local_auth_platform_interface: ^1.1.0
+
 flutter:
   uses-material-design: true
-  assets:
-    - assets/icon/

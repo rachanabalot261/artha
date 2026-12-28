@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/providers/app_state_provider.dart';
 import '../../core/security/auth_service.dart';
 import '../../core/theme/app_theme.dart';
 
-class LockScreen extends StatefulWidget {
+class LockScreen extends ConsumerStatefulWidget {
   final VoidCallback onUnlocked;
   const LockScreen({super.key, required this.onUnlocked});
 
   @override
-  State<LockScreen> createState() => _LockScreenState();
+  ConsumerState<LockScreen> createState() => _LockScreenState();
 }
 
-class _LockScreenState extends State<LockScreen>
+class _LockScreenState extends ConsumerState<LockScreen>
     with SingleTickerProviderStateMixin {
   bool _busy = false;
   String? _error;
@@ -21,9 +23,7 @@ class _LockScreenState extends State<LockScreen>
     super.initState();
     // Shake animation for failed auth
     _shake = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 350));
-    // Auto-trigger fingerprint prompt on load
+        vsync: this, duration: const Duration(milliseconds: 350));
   }
 
   @override
@@ -33,14 +33,13 @@ class _LockScreenState extends State<LockScreen>
   }
 
   Future<void> _auth() async {
-  if (_busy) return;
-  // Add this:
-  await Future.delayed(const Duration(milliseconds: 200));
-  setState(() {
-    _busy = true;
-    _error = null;
-  });
-    final result = await AuthService.instance.authenticate();
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final auth = ref.read(authServiceProvider);
+    final result = await auth.authenticate();
 
     if (!mounted) return;
     if (result == AuthResult.success) {
@@ -48,7 +47,7 @@ class _LockScreenState extends State<LockScreen>
     } else {
       setState(() {
         _busy = false;
-        _error = AuthService.instance.label(result);
+        _error = auth.label(result);
       });
       _shake.forward(from: 0); // shake on failure
     }
@@ -70,10 +69,7 @@ class _LockScreenState extends State<LockScreen>
                   height: 80,
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                      colors: [
-                        Color(0xFF7C6FCD),
-                        Color(0xFF5A4FB0)
-                      ],
+                      colors: [AppColors.purple, AppColors.purpleDark],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
@@ -103,8 +99,7 @@ class _LockScreenState extends State<LockScreen>
                 const SizedBox(height: 6),
                 const Text('Your private finance assistant',
                     style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 14)),
+                        color: AppColors.textSecondary, fontSize: 14)),
 
                 const SizedBox(height: 64),
 
@@ -115,43 +110,41 @@ class _LockScreenState extends State<LockScreen>
                     // Create left-right shake movement
                     final offset = _shake.isAnimating
                         ? 12 *
-                            ((_shake.value * 6).round() % 2 == 0
-                                ? 1.0
-                                : -1.0)
+                            ((_shake.value * 6).round() % 2 == 0 ? 1.0 : -1.0)
                         : 0.0;
                     return Transform.translate(
-                        offset: Offset(offset, 0),
-                        child: child);
+                        offset: Offset(offset, 0), child: child);
                   },
                   child: GestureDetector(
                     onTap: _auth,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 76,
-                      height: 76,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _busy
-                            ? AppColors.purple.withValues(alpha: 0.4)
-                            : AppColors.purple,
-                        boxShadow: [
-                          BoxShadow(
-                            color:
-                                AppColors.purple.withValues(alpha: 0.4),
-                            blurRadius: 24,
-                            spreadRadius: 2,
-                          )
-                        ],
-                      ),
-                      child: _busy
-                          ? const Padding(
-                              padding: EdgeInsets.all(22),
-                              child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2))
-                          : const Icon(Icons.fingerprint,
-                              color: Colors.white, size: 38),
-                    ),
+                    child: Semantics(
+                        button: true,
+                        label: 'Unlock',
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          width: 76,
+                          height: 76,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _busy
+                                ? AppColors.purple.withValues(alpha: 0.4)
+                                : AppColors.purple,
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.purple.withValues(alpha: 0.4),
+                                blurRadius: 24,
+                                spreadRadius: 2,
+                              )
+                            ],
+                          ),
+                          child: _busy
+                              ? const Padding(
+                                  padding: EdgeInsets.all(22),
+                                  child: CircularProgressIndicator(
+                                      color: Colors.white, strokeWidth: 2))
+                              : const Icon(Icons.fingerprint,
+                                  color: Colors.white, size: 38),
+                        )),
                   ),
                 ),
 
@@ -171,12 +164,9 @@ class _LockScreenState extends State<LockScreen>
                   Text(_error!,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                          color: AppColors.expense,
-                          fontSize: 13)),
+                          color: AppColors.expense, fontSize: 13)),
                   const SizedBox(height: 16),
-                  TextButton(
-                      onPressed: _auth,
-                      child: const Text('Try Again')),
+                  TextButton(onPressed: _auth, child: const Text('Try Again')),
                 ],
 
                 const SizedBox(height: 48),
@@ -186,10 +176,9 @@ class _LockScreenState extends State<LockScreen>
                     Icon(Icons.lock_outline,
                         size: 11, color: AppColors.textMuted),
                     SizedBox(width: 6),
-                    Text('All data on this device only',
+                    Text('Encrypted on this phone',
                         style: TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 11)),
+                            color: AppColors.textMuted, fontSize: 11)),
                   ],
                 ),
               ],

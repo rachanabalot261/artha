@@ -1,14 +1,15 @@
 class TransactionModel {
-  final int? id;          // null before saved to DB, set after
-  final String merchant;  // who you paid — "Swiggy", "Uber"
-  final double amount;    // how much — 450.0
-  final String category;  // "Food", "Transport" etc
-  final String type;      // "debit" or "credit"
-  final DateTime date;    // when it happened
-  final String source;    // "sms", "manual", or "csv"
-  final String? rawSms;   // original SMS text, kept for reference
-  final String? account;  // bank account if known
-  final String? upiRef;   // UPI reference number for dedup
+  final int? id; // null before it is saved, set by the database
+  final String merchant; // who was paid: "Swiggy", "Asha K"
+  final double amount; // in rupees, always positive
+  final String category; // "Food", "Transport", see CategoryModel
+  final String type; // "debit" (paid) or "credit" (received)
+  final DateTime date; // when it happened
+  final String source; // "sms" or "manual"
+  final String? rawSms; // the message it was read from
+  final String? account; // last digits of the account, at most four
+  final String?
+      upiRef; // UPI reference number, the same in every message about this payment
 
   TransactionModel({
     this.id,

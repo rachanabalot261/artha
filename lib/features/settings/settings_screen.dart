@@ -1,33 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/providers/transaction_provider.dart';
+import '../../core/providers/ai_provider.dart';
 import '../../core/providers/app_state_provider.dart';
+import '../../core/providers/transaction_provider.dart';
 import '../../core/theme/app_theme.dart';
-import '../../services/sms_service.dart';
+import '../transactions/import_sms.dart';
 
-class SettingsScreen extends ConsumerStatefulWidget {
+class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
-  ConsumerState<SettingsScreen> createState() =>
-      _SettingsScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final importing = ref.watch(isImportingProvider);
+    final phoneLock = ref.watch(phoneLockProvider).valueOrNull ?? true;
+    final chat = ref.watch(chatSettingsProvider);
+    const next = Icon(Icons.chevron_right, color: AppColors.textMuted);
+    const on =
+        Icon(Icons.check_circle_outline, color: AppColors.income, size: 20);
 
-class _SettingsScreenState
-    extends ConsumerState<SettingsScreen> {
-  bool _importing = false;
-
-  Future<void> _importSms() async {
-    final results = await SmsService.readSmsTransactions();
-    final n = results.length;
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text('$n transactions found')),
-  );
-}
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
@@ -37,31 +27,31 @@ class _SettingsScreenState
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.income.withValues(alpha:0.08),
+              color: AppColors.income.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                  color: AppColors.income.withValues(alpha: 0.25)),
+              border:
+                  Border.all(color: AppColors.income.withValues(alpha: 0.25)),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.verified_user_outlined,
+                const Icon(Icons.verified_user_outlined,
                     color: AppColors.income, size: 20),
-                SizedBox(width: 12),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('100% Private',
+                      const Text('Encrypted on this phone',
                           style: TextStyle(
                               color: AppColors.income,
                               fontWeight: FontWeight.w700)),
-                      SizedBox(height: 3),
+                      const SizedBox(height: 3),
                       Text(
-                        'Encrypted database • Biometric lock • No cloud',
-                        style: TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 12),
+                        chat.agreed
+                            ? 'Only the chat sends data, to your own laptop.'
+                            : 'Nothing leaves this phone.',
+                        style: const TextStyle(
+                            color: AppColors.textMuted, fontSize: 12),
                       ),
                     ],
                   ),
@@ -77,99 +67,100 @@ class _SettingsScreenState
               icon: Icons.sms_outlined,
               color: AppColors.purple,
               title: 'Import from SMS',
-              subtitle:
-                  'Scan UPI transaction SMS (last 12 months)',
-              trailing: _importing
+              subtitle: 'Finds payments in the bank messages of the last '
+                  '12 months',
+              trailing: importing
                   ? const SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.purple))
-                  : const Icon(Icons.chevron_right,
-                      color: AppColors.textMuted),
-              onTap: _importing ? null : _importSms,
-            ),
-            const _Divider(),
-            _SettingsTile(
-              icon: Icons.upload_file_outlined,
-              color: AppColors.saving,
-              title: 'Import CSV',
-              subtitle: 'Bank statement CSV file',
-              trailing: const Icon(Icons.chevron_right,
-                  color: AppColors.textMuted),
-              onTap: () => ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(
-                      content: Text('CSV import — coming soon'))),
+                          strokeWidth: 2, color: AppColors.purple))
+                  : next,
+              onTap: importing ? null : () => importSms(context, ref),
             ),
           ]),
 
           const SizedBox(height: 24),
           const _SectionLabel('Security'),
           _SettingsCard(children: [
-            _SettingsTile(
-              icon: Icons.lock_outlined,
-              color: AppColors.expense,
-              title: 'Lock Now',
-              subtitle: 'Require biometric to reopen',
-              trailing: const Icon(Icons.chevron_right,
-                  color: AppColors.textMuted),
-              onTap: () =>
-                  ref.read(appStateProvider.notifier).lock(),
-            ),
-            const _Divider(),
-            const _SettingsTile(
-              icon: Icons.timer_outlined,
-              color: AppColors.warning,
-              title: 'Auto-lock',
-              subtitle:
-                  'Locks after 30 seconds in background',
-              trailing: Icon(Icons.check_circle_outline,
-                  color: AppColors.income, size: 20),
-            ),
+            if (phoneLock) ...[
+              _SettingsTile(
+                icon: Icons.lock_outlined,
+                color: AppColors.expense,
+                title: 'Lock Now',
+                subtitle: 'Opens again with fingerprint, face or PIN',
+                trailing: next,
+                onTap: () => ref.read(appStateProvider.notifier).lock(),
+              ),
+              const _Divider(),
+              const _SettingsTile(
+                icon: Icons.timer_outlined,
+                color: AppColors.warning,
+                title: 'Auto-lock',
+                subtitle: 'Locks after 30 seconds in the background',
+                trailing: on,
+              ),
+            ] else
+              const _SettingsTile(
+                icon: Icons.lock_open_outlined,
+                color: AppColors.expense,
+                title: 'No lock',
+                subtitle: 'Artha uses the screen lock of the phone, and this '
+                    'phone has none',
+                trailing: null,
+              ),
             const _Divider(),
             const _SettingsTile(
               icon: Icons.storage_outlined,
               color: AppColors.income,
               title: 'Database Encryption',
-              subtitle: 'AES-256 via SQLCipher • Hardware key',
-              trailing: Icon(Icons.check_circle_outline,
-                  color: AppColors.income, size: 20),
+              subtitle: 'AES-256 with SQLCipher, password protected by the '
+                  'Android Keystore',
+              trailing: on,
             ),
           ]),
 
           const SizedBox(height: 24),
           const _SectionLabel('AI'),
-          const _SettingsCard(children: [
-            _SettingsTile(
+          _SettingsCard(children: [
+            const _SettingsTile(
               icon: Icons.psychology_outlined,
               color: AppColors.purple,
               title: 'Model',
-              subtitle: 'Phi-3 Mini via Ollama (local network)',
+              subtitle: 'Phi-3 Mini, runs on your laptop with Ollama',
               trailing: null,
             ),
-            _Divider(),
+            const _Divider(),
             _SettingsTile(
               icon: Icons.wifi_outlined,
               color: AppColors.saving,
-              title: 'Privacy',
-              subtitle:
-                  'Queries processed on your home network only',
-              trailing: Icon(Icons.check_circle_outline,
-                  color: AppColors.income, size: 20),
+              title: 'Chat',
+              subtitle: chat.agreed
+                  ? 'Sends questions and a summary to ${chat.address}, not '
+                      'encrypted'
+                  : 'Off, nothing is sent. The Chat tab explains it.',
+              trailing: chat.agreed
+                  ? TextButton(
+                      onPressed:
+                          ref.read(chatSettingsProvider.notifier).withdraw,
+                      child: const Text('Turn off'))
+                  : null,
             ),
           ]),
 
           const SizedBox(height: 24),
           const _SectionLabel('About'),
-          const _SettingsCard(children: [
+          _SettingsCard(children: [
             _SettingsTile(
               icon: Icons.info_outline,
               color: AppColors.textMuted,
               title: 'Artha v1.0.0',
-              subtitle:
-                  'Flutter • SQLCipher • Riverpod • Phi-3 Mini',
-              trailing: null,
+              subtitle: 'Licences of the open source parts',
+              trailing: next,
+              onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'Artha',
+                  applicationVersion: '1.0.0'),
             ),
           ]),
 
@@ -231,8 +222,7 @@ class _SettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       onTap: onTap,
-      contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: Container(
         width: 36,
         height: 36,
@@ -243,11 +233,9 @@ class _SettingsTile extends StatelessWidget {
         child: Icon(icon, color: color, size: 18),
       ),
       title: Text(title,
-          style: const TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w500)),
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
       subtitle: Text(subtitle,
-          style: const TextStyle(
-              color: AppColors.textMuted, fontSize: 12)),
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
       trailing: trailing,
     );
   }
@@ -257,7 +245,6 @@ class _Divider extends StatelessWidget {
   const _Divider();
   @override
   Widget build(BuildContext context) {
-    return const Divider(
-        height: 0, indent: 68, endIndent: 16);
+    return const Divider(height: 0, indent: 68, endIndent: 16);
   }
 }

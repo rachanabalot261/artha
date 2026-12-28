@@ -1,10 +1,15 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
+import '../../core/format.dart';
+import '../../core/models/category_model.dart';
+import '../../core/models/month_totals.dart';
 import '../../core/providers/transaction_provider.dart';
 import '../../core/theme/app_theme.dart';
-import '../../services/sms_service.dart';
+import '../../core/widgets/load_error.dart';
+import '../transactions/import_sms.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -16,9 +21,12 @@ class DashboardScreen extends ConsumerWidget {
     final spent = ref.watch(monthlySpentProvider);
     final cats = ref.watch(categoryTotalsProvider);
     final trend = ref.watch(trend6Provider);
-    final now = DateTime.now();
-    final isCurrentMonth =
-        sel.month == now.month && sel.year == now.year;
+    final isNew = ref.watch(hasPaymentsProvider).valueOrNull == false;
+    final now = ref.watch(clockProvider)();
+    final isCurrentMonth = sel.month == now.month && sel.year == now.year;
+    void show(DateTime month) =>
+        ref.read(selectedMonthProvider.notifier).state = month;
+    void refresh() => ref.read(transactionActionsProvider).refresh();
 
     return Scaffold(
       appBar: AppBar(
@@ -27,18 +35,14 @@ class DashboardScreen extends ConsumerWidget {
           Row(
             children: [
               IconButton(
+                tooltip: 'Previous month',
                 icon: const Icon(Icons.chevron_left, size: 20),
-                onPressed: () => ref
-                    .read(selectedMonthProvider.notifier)
-                    .state =
-                    DateTime(sel.year, sel.month - 1),
+                onPressed: () => show(DateTime(sel.year, sel.month - 1)),
               ),
               GestureDetector(
-                onTap: () => ref
-                    .read(selectedMonthProvider.notifier)
-                    .state = DateTime.now(),
+                onTap: () => show(now),
                 child: Text(
-                  DateFormat('MMM yy').format(sel),
+                  DateFormat('MMM yyyy').format(sel),
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -49,6 +53,7 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
               IconButton(
+                tooltip: 'Next month',
                 icon: Icon(Icons.chevron_right,
                     size: 20,
                     color: isCurrentMonth
@@ -56,27 +61,23 @@ class DashboardScreen extends ConsumerWidget {
                         : AppColors.textSecondary),
                 onPressed: isCurrentMonth
                     ? null
-                    : () => ref
-                        .read(selectedMonthProvider.notifier)
-                        .state =
-                        DateTime(sel.year, sel.month + 1),
+                    : () => show(DateTime(sel.year, sel.month + 1)),
               ),
             ],
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async => refreshAll(ref),
+        onRefresh: () async => refresh(),
         color: AppColors.purple,
         child: ListView(
-          padding: const EdgeInsets.symmetric(
-              horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           children: [
             // Income / Spent / Saved summary cards
             income.when(
               data: (inc) => spent.when(
-                data: (sp) => _SummaryRow(
-                    income: inc, spent: sp, saved: inc - sp),
+                data: (sp) =>
+                    _SummaryRow(income: inc, spent: sp, saved: inc - sp),
                 loading: () => const _SummaryLoading(),
                 error: (_, __) => const SizedBox(),
               ),
@@ -88,27 +89,13 @@ class DashboardScreen extends ConsumerWidget {
 
             // Category breakdown card
             cats.when(
-              data: (data) => data.isEmpty
-                  ? _EmptyState(
-                      onImport: () async {
-                        final transactions = await SmsService.readSmsTransactions();
-                        final count = transactions.length;
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(
-                            content: Text(count > 0
-                                ? '✓ $count transactions imported'
-                                : 'No new transactions found'),
-                            backgroundColor: count > 0
-                                ? AppColors.income
-                                : AppColors.expense,
-                          ));
-                        }
-                      },
-                    )
-                  : _CategoryCard(totals: data),
+              data: (data) => data.isNotEmpty
+                  ? _CategoryCard(totals: data)
+                  : isNew
+                      ? const _EmptyState()
+                      : _NothingSpent(month: sel),
               loading: () => const _CardSkeleton(height: 280),
-              error: (e, _) => Text('$e'),
+              error: (_, __) => LoadError(onRetry: refresh),
             ),
 
             const SizedBox(height: 12),
@@ -131,9 +118,7 @@ class DashboardScreen extends ConsumerWidget {
 class _SummaryRow extends StatelessWidget {
   final double income, spent, saved;
   const _SummaryRow(
-      {required this.income,
-      required this.spent,
-      required this.saved});
+      {required this.income, required this.spent, required this.saved});
 
   @override
   Widget build(BuildContext context) {
@@ -154,7 +139,7 @@ class _SummaryRow extends StatelessWidget {
         _SummaryTile(
             label: 'Saved',
             amount: saved,
-            color: AppColors.saving,
+            color: saved < 0 ? AppColors.expense : AppColors.saving,
             icon: Icons.savings_outlined),
       ],
     );
@@ -180,8 +165,7 @@ class _SummaryTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.card,
           borderRadius: BorderRadius.circular(16),
-          border:
-              Border.all(color: color.withValues(alpha: 0.15), width: 1),
+          border: Border.all(color: color.withValues(alpha: 0.15), width: 1),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -189,32 +173,26 @@ class _SummaryTile extends StatelessWidget {
             Row(children: [
               Icon(icon, size: 14, color: color),
               const SizedBox(width: 4),
-              Text(label,
-                  style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500)),
+              Flexible(
+                child: Text(label,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500)),
+              ),
             ]),
             const SizedBox(height: 8),
             Text(
-              '₹${_fmt(amount.abs())}',
+              compactRupees(amount),
               style: TextStyle(
-                  color: color,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700),
+                  color: color, fontSize: 15, fontWeight: FontWeight.w700),
               overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
       ),
     );
-  }
-
-  // Smart formatting: 150000 → 1.5L, 5000 → 5K
-  String _fmt(double v) {
-    if (v >= 100000) return '${(v / 100000).toStringAsFixed(1)}L';
-    if (v >= 1000) return '${(v / 1000).toStringAsFixed(1)}K';
-    return v.toStringAsFixed(0);
   }
 }
 
@@ -228,8 +206,7 @@ class _SummaryLoading extends StatelessWidget {
           (_) => Expanded(
                 child: Container(
                   height: 80,
-                  margin:
-                      const EdgeInsets.symmetric(horizontal: 5),
+                  margin: const EdgeInsets.symmetric(horizontal: 5),
                   decoration: BoxDecoration(
                     color: AppColors.card,
                     borderRadius: BorderRadius.circular(16),
@@ -256,65 +233,54 @@ class _CategoryCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('Where it went',
-                style: TextStyle(
-                    fontWeight: FontWeight.w700, fontSize: 15)),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 16),
 
-            // Segmented bar — proportional colored segments
+            // One bar, each category as wide as its share
             ClipRRect(
               borderRadius: BorderRadius.circular(6),
               child: Row(
-                children: entries.asMap().entries.map((e) {
-                  final pct = total > 0
-                      ? e.value.value / total
-                      : 0.0;
-                  return Expanded(
-                    flex: (pct * 1000).round(),
-                    child: Container(
-                      height: 10,
-                      color: AppColors.categories[
-                          e.key % AppColors.categories.length],
+                children: [
+                  for (final e in entries)
+                    Expanded(
+                      flex: max(1, (e.value / total * 1000).round()),
+                      child: Container(
+                          height: 10, color: CategoryModel.byName(e.key).color),
                     ),
-                  );
-                }).toList(),
+                ],
               ),
             ),
 
             const SizedBox(height: 16),
 
             // Legend rows
-            ...entries.asMap().entries.map((e) {
-              final color = AppColors.categories[
-                  e.key % AppColors.categories.length];
-              final pct = total > 0
-                  ? (e.value.value / total * 100)
-                  : 0.0;
+            ...entries.map((e) {
+              final color = CategoryModel.byName(e.key).color;
+              final pct = e.value / total * 100;
               return Padding(
-                padding:
-                    const EdgeInsets.symmetric(vertical: 5),
+                padding: const EdgeInsets.symmetric(vertical: 5),
                 child: Row(
                   children: [
                     Container(
                       width: 10,
                       height: 10,
-                      decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle),
+                      decoration:
+                          BoxDecoration(color: color, shape: BoxShape.circle),
                     ),
                     const SizedBox(width: 10),
-                    Text(e.value.key,
-                        style: const TextStyle(fontSize: 13)),
-                    const Spacer(),
-                    Text('${pct.toStringAsFixed(0)}%',
+                    Expanded(
+                      child: Text(e.key,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13)),
+                    ),
+                    Text(pct < 1 ? '<1%' : '${pct.toStringAsFixed(0)}%',
                         style: const TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 12)),
+                            color: AppColors.textMuted, fontSize: 12)),
                     const SizedBox(width: 12),
                     Text(
-                      '₹${NumberFormat('#,##,###').format(e.value.value)}',
+                      rupees(e.value),
                       style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13),
+                          fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ],
                 ),
@@ -328,17 +294,13 @@ class _CategoryCard extends StatelessWidget {
 }
 
 class _TrendCard extends StatelessWidget {
-  final List<Map<String, dynamic>> data;
+  final List<MonthTotals> data;
   const _TrendCard({required this.data});
 
   @override
   Widget build(BuildContext context) {
-    if (data.isEmpty) return const SizedBox();
-    final maxY = data.fold<double>(0, (m, r) {
-      final s = (r['spent'] as num?)?.toDouble() ?? 0;
-      final i = (r['income'] as num?)?.toDouble() ?? 0;
-      return [m, s, i].reduce((a, b) => a > b ? a : b);
-    });
+    final maxY = data.expand((m) => [m.income, m.spent]).fold<double>(0, max);
+    if (maxY == 0) return const SizedBox();
 
     return Card(
       child: Padding(
@@ -348,11 +310,12 @@ class _TrendCard extends StatelessWidget {
           children: [
             const Row(
               children: [
-                Text('6-Month Trend',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15)),
-                Spacer(),
+                Expanded(
+                  child: Text('6-Month Trend',
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
                 _Dot(color: AppColors.income, label: 'Income'),
                 SizedBox(width: 12),
                 _Dot(color: AppColors.expense, label: 'Spent'),
@@ -363,20 +326,22 @@ class _TrendCard extends StatelessWidget {
               height: 130,
               child: BarChart(BarChartData(
                 maxY: maxY * 1.2,
+                barTouchData: BarTouchData(
+                  touchTooltipData: BarTouchTooltipData(
+                    tooltipBgColor: AppColors.surface,
+                    getTooltipItem: (_, __, rod, ___) => BarTooltipItem(
+                        rupees(rod.toY), TextStyle(color: rod.color)),
+                  ),
+                ),
                 barGroups: data.asMap().entries.map((e) {
-                  final inc =
-                      (e.value['income'] as num?)?.toDouble() ??
-                          0;
-                  final sp =
-                      (e.value['spent'] as num?)?.toDouble() ?? 0;
                   return BarChartGroupData(x: e.key, barRods: [
                     BarChartRodData(
-                        toY: inc,
+                        toY: e.value.income,
                         color: AppColors.income,
                         width: 7,
                         borderRadius: BorderRadius.circular(4)),
                     BarChartRodData(
-                        toY: sp,
+                        toY: e.value.spent,
                         color: AppColors.expense,
                         width: 7,
                         borderRadius: BorderRadius.circular(4)),
@@ -386,22 +351,14 @@ class _TrendCard extends StatelessWidget {
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
-                      getTitlesWidget: (v, _) {
-                        final i = v.toInt();
-                        if (i < 0 || i >= data.length) {
-                          return const Text('');
-                        }
-                        final m = (data[i]['month'] as String?) ?? '';
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            m.length >= 7 ? m.substring(5) : m,
-                            style: const TextStyle(
-                                fontSize: 10,
-                                color: AppColors.textMuted),
-                          ),
-                        );
-                      },
+                      getTitlesWidget: (v, _) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          DateFormat('MMM').format(data[v.toInt()].month),
+                          style: const TextStyle(
+                              fontSize: 10, color: AppColors.textMuted),
+                        ),
+                      ),
                     ),
                   ),
                   leftTitles: const AxisTitles(
@@ -432,47 +389,60 @@ class _Dot extends StatelessWidget {
       Container(
           width: 8,
           height: 8,
-          decoration: BoxDecoration(
-              color: color, shape: BoxShape.circle)),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
       const SizedBox(width: 4),
       Text(label,
-          style: const TextStyle(
-              color: AppColors.textMuted, fontSize: 11)),
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
     ]);
   }
 }
 
-class _EmptyState extends StatelessWidget {
-  final VoidCallback onImport;
-  const _EmptyState({required this.onImport});
+/// For a phone without any payments yet
+class _EmptyState extends ConsumerWidget {
+  const _EmptyState();
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final importing = ref.watch(isImportingProvider);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           children: [
-            const Text('👋',
-                style: TextStyle(fontSize: 48)),
+            const Text('👋', style: TextStyle(fontSize: 48)),
             const SizedBox(height: 16),
             const Text('Welcome to Artha',
-                style: TextStyle(
-                    fontSize: 20, fontWeight: FontWeight.w700)),
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             const Text(
-              'Import your UPI SMS to get started.\nYour data stays on this phone.',
+              'Artha finds the payments in the SMS from your bank.\n'
+              'It reads them on this phone, and only when you tap here.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                  color: AppColors.textSecondary, fontSize: 14),
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
             ),
             const SizedBox(height: 24),
             ElevatedButton.icon(
-              onPressed: onImport,
+              onPressed: importing ? null : () => importSms(context, ref),
               icon: const Icon(Icons.sms_outlined, size: 18),
-              label: const Text('Import from SMS'),
+              label: Text(importing ? 'Reading…' : 'Import from SMS'),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _NothingSpent extends StatelessWidget {
+  final DateTime month;
+  const _NothingSpent({required this.month});
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Text('Nothing spent in ${DateFormat('MMMM yyyy').format(month)}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.textSecondary)),
       ),
     );
   }

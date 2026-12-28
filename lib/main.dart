@@ -3,12 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Lock orientation to portrait — financial app doesn't need landscape
-  SystemChrome.setPreferredOrientations(
-      [DeviceOrientation.portraitUp]);
+  // The screens are made for portrait
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
   // Make status bar transparent with white icons
   SystemChrome.setSystemUIOverlayStyle(

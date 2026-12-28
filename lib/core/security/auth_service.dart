@@ -1,54 +1,58 @@
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:local_auth_android/local_auth_android.dart';
-import 'package:flutter/services.dart';
 
-enum AuthResult { success, failed, notAvailable, notEnrolled, cancelled }
+enum AuthResult { success, failed, cancelled, lockedOut, notAvailable }
 
+/// Asks for the fingerprint, the face or the PIN of the phone.
 class AuthService {
   static final AuthService instance = AuthService._();
   AuthService._();
 
   final _auth = LocalAuthentication();
 
+  /// Whether the phone has a screen lock that can protect the app.
   Future<bool> isSupported() async {
     try {
-      return await _auth.canCheckBiometrics ||
-          await _auth.isDeviceSupported();
+      return await _auth.isDeviceSupported();
     } catch (_) {
-      return false;
+      return true; // not known: better ask than open
     }
   }
 
   Future<AuthResult> authenticate() async {
     try {
-      if (!await isSupported()) return AuthResult.notAvailable;
-
-      final biometrics = await _auth.getAvailableBiometrics();
-      if (biometrics.isEmpty) return AuthResult.notEnrolled;
-
       final ok = await _auth.authenticate(
-        localizedReason: 'Unlock Artha to access your finances',
-        authMessages: [
-          const AndroidAuthMessages(
-            signInTitle: 'Artha Authentication',
-            cancelButton: 'Cancel',
-          ),
+        localizedReason: 'Unlock Artha to see your finances',
+        persistAcrossBackgrounding: true,
+        authMessages: const [
+          AndroidAuthMessages(signInTitle: 'Artha', cancelButton: 'Cancel'),
         ],
       );
-
       return ok ? AuthResult.success : AuthResult.failed;
+    } on LocalAuthException catch (e) {
+      return switch (e.code) {
+        LocalAuthExceptionCode.userCanceled ||
+        LocalAuthExceptionCode.systemCanceled ||
+        LocalAuthExceptionCode.timeout =>
+          AuthResult.cancelled,
+        LocalAuthExceptionCode.temporaryLockout ||
+        LocalAuthExceptionCode.biometricLockout =>
+          AuthResult.lockedOut,
+        LocalAuthExceptionCode.noCredentialsSet => AuthResult.notAvailable,
+        _ => AuthResult.failed,
+      };
     } on PlatformException {
       return AuthResult.failed;
     }
   }
 
-  String label(AuthResult r) {
-    switch (r) {
-      case AuthResult.success:      return 'Authenticated';
-      case AuthResult.failed:       return 'Authentication failed. Try again.';
-      case AuthResult.notAvailable: return 'Biometrics not available.';
-      case AuthResult.notEnrolled:  return 'Set up fingerprint in settings first.';
-      case AuthResult.cancelled:    return 'Cancelled.';
-    }
-  }
+  String label(AuthResult r) => switch (r) {
+        AuthResult.success => 'Unlocked',
+        AuthResult.failed => 'That did not work. Try again.',
+        AuthResult.cancelled => 'Cancelled.',
+        AuthResult.lockedOut =>
+          'Too many attempts. Wait a little, or unlock the phone with its PIN.',
+        AuthResult.notAvailable => 'This phone has no screen lock.',
+      };
 }

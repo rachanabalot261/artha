@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme/app_theme.dart';
-// FIX: Hide Flutter's own LockState (in src/widgets) so ours is unambiguous
 import 'core/providers/app_state_provider.dart';
+import 'core/providers/transaction_provider.dart';
+import 'features/lock/key_missing_screen.dart';
 import 'features/lock/lock_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/transactions/transactions_screen.dart';
@@ -31,14 +32,11 @@ class AppGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appStateProvider);
     return switch (state) {
-      // FIX: Use AppLockState prefix to avoid Flutter's LockState clash
       AppLockState.checking => const _Splash(),
       AppLockState.locked => LockScreen(
-          onUnlocked: () =>
-              ref.read(appStateProvider.notifier).unlock()),
-      AppLockState.unlocked ||
-      AppLockState.noAuth =>
-        const MainNav(),
+          onUnlocked: () => ref.read(appStateProvider.notifier).unlock()),
+      AppLockState.unlocked || AppLockState.noAuth => const MainNav(),
+      AppLockState.noKey => const KeyMissingScreen(),
     };
   }
 }
@@ -72,16 +70,16 @@ class _Splash extends StatelessWidget {
   }
 }
 
-class MainNav extends StatefulWidget {
+class MainNav extends ConsumerStatefulWidget {
   const MainNav({super.key});
 
   @override
-  State<MainNav> createState() => _MainNavState();
+  ConsumerState<MainNav> createState() => _MainNavState();
 }
 
-class _MainNavState extends State<MainNav> with WidgetsBindingObserver {
+class _MainNavState extends ConsumerState<MainNav> with WidgetsBindingObserver {
   int _idx = 0;
-  DateTime? _bgAt;
+  DateTime? _bgAt; // when the app went to the background
 
   static const _screens = [
     DashboardScreen(),
@@ -104,14 +102,14 @@ class _MainNavState extends State<MainNav> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    final now = ref.read(clockProvider)();
     if (s == AppLifecycleState.paused) {
-      _bgAt = DateTime.now();
+      _bgAt = now;
     } else if (s == AppLifecycleState.resumed && _bgAt != null) {
-      final elapsed = DateTime.now().difference(_bgAt!).inSeconds;
-      if (elapsed > 30) {
-        ProviderScope.containerOf(context)
-            .read(appStateProvider.notifier)
-            .lock();
+      if (now.difference(_bgAt!).inSeconds > 30) {
+        // An open dialog lies above the lock screen, so close it first
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        ref.read(appStateProvider.notifier).lock();
       }
       _bgAt = null;
     }

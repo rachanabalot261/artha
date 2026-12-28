@@ -1,37 +1,55 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../security/auth_service.dart';
 import '../security/key_manager.dart';
+import 'transaction_provider.dart';
 
-// FIX: Renamed from LockState → AppLockState to avoid conflict with
-// Flutter's own LockState class in package:flutter/src/widgets/...
-// This eliminates all 4 ambiguous_import errors in app.dart
+// Not "LockState": Flutter has a class with that name
 enum AppLockState {
-  checking,  // figuring out what state we're in
-  locked,    // show lock screen
-  unlocked,  // show main app
-  noAuth,    // device has no biometrics — skip lock
+  checking, // figuring out which of the others it is
+  locked, // show the lock screen
+  unlocked, // show the app
+  noAuth, // the phone has no screen lock, so the app can't have one
+  noKey, // there is a database, but its password can't be read
 }
+
+final authServiceProvider = Provider((_) => AuthService.instance);
+final keyManagerProvider = Provider((_) => KeyManager.instance);
+
+/// Whether the phone has a screen lock
+final phoneLockProvider =
+    FutureProvider((ref) => ref.watch(authServiceProvider).isSupported());
 
 class AppStateNotifier extends StateNotifier<AppLockState> {
-  AppStateNotifier() : super(AppLockState.checking) {
-    _init();
+  AppStateNotifier(this._ref) : super(AppLockState.checking) {
+    check();
   }
 
-  Future<void> _init() async {
-  final hasKey = await KeyManager.instance.hasKey();
-  if (!hasKey) {
-    await KeyManager.instance.getOrCreateKey();
-    state = AppLockState.unlocked;
-    return;
+  final Ref _ref;
+
+  Future<void> check() async {
+    state = AppLockState.checking;
+    try {
+      if (!await _ref.read(databaseProvider).exists()) {
+        state = AppLockState.unlocked; // first start, nothing to protect yet
+      } else if (await _ref.read(keyManagerProvider).hasKey()) {
+        await lock();
+      } else {
+        state = AppLockState.noKey;
+      }
+    } catch (_) {
+      state = AppLockState.noKey;
+    }
   }
-  final supported = await AuthService.instance.isSupported();
-  state = supported ? AppLockState.locked : AppLockState.noAuth;
-}
 
   void unlock() => state = AppLockState.unlocked;
-  void lock()   => state = AppLockState.locked;
+
+  Future<void> lock() async {
+    state = AppLockState.checking; // hides the content at once
+    state = await _ref.read(authServiceProvider).isSupported()
+        ? AppLockState.locked
+        : AppLockState.noAuth;
+  }
 }
 
 final appStateProvider =
-    StateNotifierProvider<AppStateNotifier, AppLockState>(
-        (ref) => AppStateNotifier());
+    StateNotifierProvider<AppStateNotifier, AppLockState>(AppStateNotifier.new);
