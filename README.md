@@ -1,180 +1,69 @@
-# Artha 💰
-### Privacy-First AI Personal Finance Assistant for Android
+# Artha
 
-> Your money. Your phone. Your business.
+[![CI](https://github.com/rachanabalot261/artha/actions/workflows/ci.yml/badge.svg)](https://github.com/rachanabalot261/artha/actions/workflows/ci.yml)
 
-Artha is a local-first personal finance assistant that automatically tracks 
-your UPI transactions, stores everything encrypted on your device, and lets 
-you ask an AI anything about your finances — without a single byte of your 
-data ever leaving your control.
+An Android app that finds the payments in your bank's SMS, keeps them in an
+encrypted database on the phone, and answers questions about them with a
+language model on your own laptop.
 
-No cloud. No account. No subscription. No ads. No trust required.
+<p>
+  <img src="docs/dashboard.png" width="260" alt="Dashboard: income, spending and saving of a month, spending by category, six months as a chart">
+  <img src="docs/transactions.png" width="260" alt="List of payments with name, category, date and amount">
+  <img src="docs/chat_notice.png" width="260" alt="Notice before the first question: what is sent to the laptop, and that the connection is not encrypted">
+</p>
 
----
+These are the real screens with invented payments, drawn by
+`flutter test --update-goldens test/pictures_test.dart`.
 
-## The Problem
+## What it does
 
-Every finance app that actually works requires you to hand over your financial 
-life to a company you don't know.
+- **Import from SMS.** When you tap the button, Artha looks through the bank
+  messages of the last 12 months. It takes the amount, direction, name, date,
+  account digits and UPI reference. It skips codes, offers, reminders and failed
+  payments.
+- **Duplicates.** The bank and the payment app often both write about one payment.
+  The UPI reference number shows that they mean the same one, so it counts once.
+- **Dashboard.** Income, spending and saving of a month, categories, and a chart
+  of six months.
+- **Chat.** Your question goes to [Ollama](https://ollama.com) on your laptop,
+  together with a short summary of your payments. It is off until you agree.
+- **Lock.** Artha opens with the fingerprint, face or PIN of the phone and locks
+  itself after 30 seconds in the background.
+- You can also add, correct, search and delete payments by hand.
 
-- **YNAB, Copilot** — connect your bank, data goes to their servers
-- **ET Money, Walnut** — SMS access sent to cloud, AI runs on their machines  
-- **Money View, CRED** — your spending profile is their product
+## What is sent where
 
-Indians specifically face a trust problem — multiple fintech breaches, tightening 
-RBI regulations, and a general discomfort linking bank accounts to third-party apps.
+| Data | Where it goes |
+|---|---|
+| Messages | Read on the phone, only when you tap "Import from SMS", never sent. Messages from phone numbers are left out, only senders with a name count. |
+| Payments | The encrypted database on the phone. It is not part of Android's backup. |
+| Chat | Your question, this month's totals and categories, the totals of six months, and at most 12 payments of the last 7 days (date, name, amount, category) go to the laptop. |
+| Anything else | Nothing. There is no account, no server and no tracking. |
 
-**Artha solves this architecturally, not with a privacy policy.**
+The connection to the laptop is **plain HTTP**. Others in the same WiFi could
+read along, so use it only at home. Artha accepts only private addresses such as
+`192.168.1.20`, never one in the internet. The notice before the first question
+says all this and can show the exact text that would be sent.
 
----
+## Encryption
 
-## How It Works
-UPI Transaction → SMS on your phone
-↓
-Artha reads SMS locally (never sent anywhere)
-↓
-Parses merchant, amount, category, date
-↓
-Stores in AES-256 encrypted SQLite database
-↓
-You ask a question in plain language
-↓
-App builds context from your database
-↓
-Phi-3 Mini reasons about your actual numbers
-↓
-Answer appears on screen
+1. On the first start, `key_manager.dart` makes a random password of 32
+   characters.
+2. SQLCipher encrypts the whole database file with it (AES-256).
+3. The password is stored encrypted as well. The key for that is made in the
+   Android Keystore and can't be copied out of it.
+4. If there is a database but its password can't be read, Artha says so and
+   changes nothing. A new password would make the old payments unreadable.
 
-Zero bytes of your financial data reach any external server.
+## Run it
 
----
+**Ready-made:** open the newest run under
+[Actions](https://github.com/rachanabalot261/artha/actions) and download
+`artha-apk` (needs a GitHub login). It is signed with a debug key that is new in
+each run, so an older version has to be removed first, and its data goes with it.
 
-## Features
-
-### Core
-- **Automatic SMS import** — reads last 12 months of UPI transaction SMS 
-  on first launch, captures new ones in real time
-- **Multi-bank support** — HDFC, SBI, ICICI, Axis, Kotak, Paytm, 
-  GPay, PhonePe, BHIM and more
-- **Smart categorization** — auto-assigns Food, Transport, Entertainment, 
-  Shopping, Health, Utilities, Education, Rent, Subscriptions from 
-  merchant keywords
-- **Manual entry** — add cash transactions that don't generate SMS
-- **Search** — find any transaction instantly
-- **Swipe to delete** — remove incorrect or duplicate entries
-
-### Dashboard
-- Monthly income, spending, savings at a glance
-- Category breakdown with proportional segmented bar
-- 6-month income vs spending trend chart
-- Month navigation — browse any past month
-- Smart number formatting (₹1.5L, ₹5K)
-
-### AI Chat — Ask Artha
-- Natural language financial Q&A powered by Phi-3 Mini
-- Streaming responses — answers appear word by word
-- Grounded in your real transaction data — no hallucinated numbers
-- Quick suggestion chips for common questions
-- Runs on your home network via Ollama — never reaches any cloud
-
-### Security
-- **AES-256 encrypted database** via SQLCipher
-- **Hardware-backed encryption key** stored in Android Keystore 
-  (Trusted Execution Environment)
-- **Biometric lock screen** — fingerprint or face unlock
-- **Auto-lock** — re-locks after 30 seconds in background
-- **Manual lock** — lock instantly from settings
-
----
-
-## Architecture
-┌─────────────────────────────────────┐
-│           Flutter UI Layer          │
-│  Dashboard │ Spends │ Chat │ Settings│
-└──────────────────┬──────────────────┘
-│ watches
-┌──────────────────▼──────────────────┐
-│         Riverpod State Layer        │
-│  Providers auto-update UI on change │
-└──────────────────┬──────────────────┘
-│ queries
-┌──────────────────▼──────────────────┐
-│          Data & Service Layer       │
-│  DatabaseHelper │ SmsService        │
-│  AiService      │ KeyManager        │
-└──────────────────┬──────────────────┘
-│ encrypts with
-┌──────────────────▼──────────────────┐
-│     SQLCipher (AES-256) Database    │
-│         artha_secure.db             │
-│      Key → Android Keystore TEE     │
-└─────────────────────────────────────┘
-
-**The AI never touches your database directly.**
-It receives a formatted text summary built from your data.
-Your raw transactions never leave the device.
-
----
-
-## Tech Stack
-
-| Layer | Technology | Why |
-|---|---|---|
-| Mobile Framework | Flutter 3.41 + Dart | Single codebase Android/iOS, native performance |
-| State Management | Riverpod 2.4 | Type-safe, compile-time errors, auto-rebuilds |
-| Database | SQLite via sqflite_sqlcipher | Local-first, AES-256 encrypted at file level |
-| Key Storage | flutter_secure_storage | Hardware-backed Android Keystore TEE |
-| Biometrics | local_auth | System BiometricPrompt API, OS handles auth |
-| SMS Reading | telephony | Local inbox access, no network transmission |
-| AI Model | Phi-3 Mini 3.8B (Q4 quantized) | Best reasoning/size ratio for edge deployment |
-| AI Runtime | Ollama (local network) | Runs model on your hardware, not cloud |
-| Charts | fl_chart | Smooth, customizable Flutter-native charts |
-| HTTP | http package | Local network calls to Ollama only |
-
----
-
-## Privacy Architecture
-
-### What stays on your phone
-- All transaction data
-- Encrypted database file
-- Encryption key (in hardware)
-- SMS parsing logic
-- All UI and app code
-
-### What goes to your laptop (home WiFi only)
-- Your question + a formatted summary of your finances
-- Example: "Food: ₹4200, Transport: ₹1800... User: Can I afford ₹10,000?"
-- Never reaches the internet
-
-### What goes nowhere
-- Raw transaction data
-- Bank account details
-- SMS message content
-- Personal information of any kind
-
-### Comparison
-
-| | Artha | Walnut | ET Money | CRED |
-|---|---|---|---|---|
-| Data on your device | ✅ | ❌ | ❌ | ❌ |
-| No account needed | ✅ | ❌ | ❌ | ❌ |
-| AI on your hardware | ✅ | ❌ | ❌ | ❌ |
-| No ads | ✅ | ❌ | ❌ | ❌ |
-| Open source | ✅ | ❌ | ❌ | ❌ |
-| Works offline | ✅ | ❌ | ❌ | ❌ |
-
----
-
-## Setup
-
-### Prerequisites
-- Android phone with 4GB+ RAM (tested on Samsung M35)
-- Windows/Mac/Linux laptop on same WiFi
-- Flutter 3.41+
-- Android Studio (for SDK tools only)
-
-### Run the app
+**From the source,** with Flutter 3.41.9, Java 17, the Android SDK and a connected
+phone with Android 7 or newer:
 
 ```bash
 git clone https://github.com/rachanabalot261/artha.git
@@ -183,124 +72,84 @@ flutter pub get
 flutter run
 ```
 
-### Set up AI (one time)
+**If Android refuses the SMS permission** (Android 15 does that for apps that
+don't come from a store): Settings > Apps > Artha > three dots > "Allow
+restricted settings". Then import again.
+
+**For the chat,** once on the laptop:
 
 ```bash
-# Install Ollama from https://ollama.ai
 ollama pull phi3:mini
-
-# Start server on your network
-# Windows:
-$env:OLLAMA_HOST="0.0.0.0"; ollama serve
-
-# Mac/Linux:
-OLLAMA_HOST=0.0.0.0 ollama serve
+OLLAMA_HOST=0.0.0.0 ollama serve            # Linux, macOS
+$env:OLLAMA_HOST="0.0.0.0"; ollama serve    # Windows PowerShell
 ```
 
-Update your laptop IP in `lib/services/ai_service.dart`:
-```dart
-static const _base = 'http://YOUR_LAPTOP_IP:11434';
+Every device in the network can use Ollama then, so stop it when you are done.
+Type the address of the laptop into the notice in the Chat tab.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph phone [Phone]
+    inbox[SMS inbox] -->|MainActivity.kt| parser[sms_parser.dart]
+    parser --> db[(database_helper.dart<br>SQLCipher)]
+    keystore[Android Keystore] -.->|key_manager.dart| db
+    db --> screens[Dashboard and list]
+    db --> prompt[prompt_builder.dart]
+  end
+  prompt -->|ai_services.dart<br>only with consent| ollama[Ollama on the laptop]
 ```
 
-### First launch
-1. Open app — biometric lock skipped on first launch
-2. Go to Settings → Import from SMS
-3. Grant SMS permission
-4. Wait 30-60 seconds for import
-5. Check Dashboard — your finances are there
-6. Go to Ask Artha — ask anything
+- **Parser.** Each bank words its messages differently, so there is no pattern per
+  bank. Among all payment words ("debited", "received") and all amounts, the pair
+  that stands closest together counts. Balances and "will be debited" are left
+  out before that.
+- **Same payment?** `insertNew` in `database_helper.dart` compares the reference
+  number. If only one of two messages has one, then direction, amount, account and
+  time (5 minutes) have to agree.
+- **Own accounts.** Paid and received under the same reference becomes a
+  "Transfer", which counts neither as spending nor as income.
+- **State.** Riverpod providers in `lib/core/providers` connect the screens in
+  `lib/features` with the services.
 
----
+## Tests
 
-## Current Status
+```bash
+flutter test       # needs no phone, network or keys
+flutter analyze
+```
 
-| Feature | Status |
-|---|---|
-| SMS auto-import (HDFC, SBI, Paytm, GPay, PhonePe) | ✅ Complete |
-| AES-256 encrypted SQLite database | ✅ Complete |
-| Hardware-backed key in Android Keystore | ✅ Complete |
-| Biometric lock screen | ✅ Complete |
-| Auto-lock after 30s background | ✅ Complete |
-| Dashboard — income, spent, savings | ✅ Complete |
-| Category breakdown with segmented bar | ✅ Complete |
-| 6-month trend chart | ✅ Complete |
-| AI chat with streaming responses | ✅ Complete |
-| Manual transaction entry | ✅ Complete |
-| Search and swipe-to-delete | ✅ Complete |
-| Dark theme — custom design system | ✅ Complete |
-| GitHub repository | ✅ Live |
-| CSV import | 🔄 In Progress |
-| Budget alerts | 🔄 In Progress |
+- `sms_parser_test.dart`: 91 payment messages in the style of Indian banks and UPI
+  apps (count them with `flutter test --name "is a payment"`), and 43 messages
+  that must be ignored (`--name "is ignored"`). All of them are invented.
+- `database_test.dart`: duplicates, totals by category and month, deleting.
+- `chat_context_test.dart`, `ai_service_test.dart`: exactly what is sent. Without
+  consent nothing is sent, and the database isn't even read.
+- `screens/`: the four tabs and the lock, also on a small phone with large letters.
 
----
+## Limits
 
-## Roadmap
+- Only for Android, because iOS doesn't let apps read SMS.
+- The parser was written against the messages in `test/helpers/messages.dart`. A
+  bank that words its texts differently can be missed or read wrongly. Payments in
+  foreign currency are skipped.
+- Two messages about one payment count twice if both lack the reference number.
+- The lock is a check inside the app. The key in the Keystore isn't tied to the
+  fingerprint, and a phone without a screen lock opens Artha without asking.
+- A deleted payment from an SMS stays in the database, hidden, so that the next
+  import doesn't bring it back.
+- The tests use plain SQLite and stand-ins for the inbox and the fingerprint.
+  SQLCipher, the Keystore and both of these need a real phone.
+- Phi-3 Mini is a small model and can be wrong. The dashboard doesn't use it.
 
-### v1.1 — Data
-- CSV import for bank statements (HDFC, SBI, ICICI, Axis)
-- Credit card statement parsing
-- Recurring transaction detection — auto-detect subscriptions
-- Data export as PDF monthly report
+## How it was made
 
-### v1.2 — Intelligence
-- True on-device AI via MLC LLM (no laptop needed)
-- Spending predictions — "at this rate you'll overspend Food by ₹1,200"
-- Anomaly detection — "this is 3x your usual Swiggy spend"
-- Investment suggestions based on consistent savings pattern
+The first version is from May 2026 and still in the git history. In December 2026 the SMS
+import, the duplicate check, the consent for the chat and all tests were added with an
+AI assistant (Claude) as pair programmer.
 
-### v1.3 — Features
-- Budget setting per category with progress bars and alerts
-- Multi-account support (separate salary and savings accounts)
-- Net worth tracking
-- Custom categories
-- Widget for home screen — quick balance glance
+## Licence
 
-### v1.4 — Platform
-- iOS support
-- Scheduled SMS background sync
-- Biometric-protected data export
-- Dark/light theme toggle
-
-### Long Term
-- Account Aggregator integration (when registered as FIU with RBI)
-- Support for international banks and non-UPI markets
-- Completely offline AI — no laptop, no network, pure on-device
-
----
-
-## Why This Matters
-
-On-device AI for sensitive data is the defining trend of 2025-2027.
-
-Apple Intelligence, Google's Gemini Nano, Qualcomm's AI roadmap — 
-all moving toward keeping sensitive computation local. Artha is built 
-on this principle before it becomes the industry standard.
-
-The Indian market specifically has 500M+ UPI users, growing distrust 
-of data-sharing fintech apps, and zero polished privacy-first finance 
-tools. That gap is the opportunity.
-
----
-
-## Resume
-
-Built Artha — a privacy-first personal finance assistant for Android.
-AES-256 encrypted local database (SQLCipher) with hardware-backed key 
-storage in Android Keystore TEE. Biometric authentication with 
-auto-lock on background. Real-time SMS parsing across HDFC, SBI, ICICI, 
-Paytm, GPay, PhonePe using regex pattern matching with auto-categorization 
-across 50+ merchants. On-device LLM financial Q&A via Phi-3 Mini (3.8B, 
-Q4 quantized) running locally — zero cloud transmission of financial data.
-
-**Stack:** Flutter • Dart • SQLCipher • Riverpod • Phi-3 Mini • Ollama • 
-Android Keystore • BiometricPrompt API
-
----
-
-## License
-
-MIT License — use it, build on it, share it.
-
----
-
-*Built with the conviction that your financial life is yours alone.*
+MIT, see [LICENSE](LICENSE). The pictures use Roboto and Material Icons (Apache
+2.0) and Noto Color Emoji (SIL Open Font License, see `test/fonts/OFL.txt`).
